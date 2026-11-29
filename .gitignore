@@ -26,3 +26,6 @@ web/evals/results/
 Thumbs.db
 .vscode/
 .idea/
+
+# phase 2 playground: per-run latency tables + generated sample audio
+agent/playground/results/
