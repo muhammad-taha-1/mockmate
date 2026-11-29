@@ -1,0 +1,8 @@
+# LF line endings everywhere, including Windows checkouts. Shell scripts and the
+# agent's Dockerfile run inside Linux containers, where CRLF breaks them.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.pdf binary
+*.wav binary

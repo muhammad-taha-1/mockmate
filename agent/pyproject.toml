@@ -1,0 +1,42 @@
+[project]
+name = "mockmate-agent"
+version = "0.1.0"
+description = "MockMate's real-time voice interviewer: a LiveKit Agents worker (Deepgram STT/TTS + Claude)"
+readme = "README.md"
+authors = [{ name = "Muhammad Taha" }]
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    # LiveKit's API moves fast between minor versions, so pin to the 1.9 line we built against.
+    "livekit-agents[anthropic,deepgram,silero]~=1.9",
+    "httpx>=0.29.0",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.4",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+    # Phase 2 playground only: mic capture + audio playback
+    "numpy>=2.5.5",
+    "sounddevice>=0.5.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# E/F: pycodestyle + pyflakes, I: import sorting, UP: modern syntax, B: bugbear, ASYNC: asyncio pitfalls
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

@@ -1,0 +1,17 @@
+{
+  "name": "mockmate",
+  "private": true,
+  "license": "MIT",
+  "description": "Real-time AI voice interview coach — Next.js web app + Python LiveKit agent",
+  "scripts": {
+    "infra": "docker compose up -d --wait",
+    "infra:down": "docker compose down",
+    "dev": "npm run infra && concurrently -k -n web,agent -c blue,magenta \"npm:dev:web\" \"npm:dev:agent\"",
+    "dev:web": "npm --prefix web run dev",
+    "dev:agent": "uv run --directory agent python -m mockmate_agent.main dev",
+    "setup": "npm install && npm --prefix web install && uv sync --directory agent"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7"
+  }
+}

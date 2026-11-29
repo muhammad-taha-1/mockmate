@@ -1,0 +1,35 @@
+# Local infrastructure for MockMate. Start with: npm run infra
+services:
+  db:
+    image: postgres:16
+    container_name: mockmate-db
+    environment:
+      POSTGRES_USER: mockmate
+      POSTGRES_PASSWORD: mockmate
+      POSTGRES_DB: mockmate
+    # Host port 5433 (not 5432) so this can run alongside DocuMind's database.
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mockmate"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    container_name: mockmate-livekit
+    # --dev: API key "devkey", secret "secret", single UDP port, verbose logs.
+    # --node-ip 127.0.0.1: advertise localhost in WebRTC ICE candidates. Without
+    # it LiveKit advertises the container's internal IP, which the browser (and
+    # the agent, both running on the host) can't reach under Docker Desktop.
+    command: --dev --bind 0.0.0.0 --node-ip 127.0.0.1
+    ports:
+      - "7880:7880" # signaling (WebSocket) + HTTP API
+      - "7881:7881" # WebRTC over TCP (fallback)
+      - "7882:7882/udp" # WebRTC over UDP (media)
+
+volumes:
+  pgdata:
