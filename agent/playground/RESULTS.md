@@ -23,6 +23,30 @@ Input: `make_sample.py` (a ~10 s spoken answer about a Next.js + PostgreSQL proj
 
 **Streaming is about 4.3× faster to first sound: about 2.6 s instead of 11.1 s.**
 
+## Real mic session (headphones, short conversational turns)
+
+**v1 batch**, push-to-talk (the clock starts when you press Enter to stop):
+
+| Turn | STT | LLM | TTS | TOTAL |
+|---|---:|---:|---:|---:|
+| 1 | 1706 | 989 | 4679 | 7373 |
+| 2 | 1746 | 847 | 3202 | 5795 |
+| **mean** | **1726** | **918** | **3941** | **6584** |
+
+**v2 streaming** (the clock starts at your last spoken word, using Deepgram's word timings):
+
+| Turn | EOU | LLM TTFT | 1st sentence | TTS TTFB | TOTAL |
+|---|---:|---:|---:|---:|---:|
+| 1 | 793 | 708 | 860 | 729 | 2406 |
+| 2 | 833 | 586 | 687 | 746 | 2276 |
+| **mean** | **813** | **647** | **774** | **737** | **2341** |
+
+**About 2.8× faster with real speech (6.6 s → 2.3 s).** The gap is smaller than in the baseline because the live replies were shorter, so v1 had less audio to download.
+
+The v2 stages add up: EOU 813 + 1st sentence 774 + TTS TTFB 737 = **2324 ms**, against **2341 ms** measured. The extra ~17 ms is the sound card's output buffer, so the timing model holds and nothing is hiding. The latency budget is roughly one third each: *deciding you're done*, *writing the first sentence*, *voicing it*. Humans expect about 0.5–0.8 s, so there's still about 1.5 s to find in Phases 6 and 13.
+
+Note: v1 doesn't count the time spent pressing Enter. If it did, v1's real gap would be even larger.
+
 ## Why the gap is so big
 
 - **v1 TTS (7.6 s) is mostly download time.** A three-sentence reply is about 12 s of 24 kHz 16-bit audio, roughly 570 KB. Batch mode makes you wait for every byte on a slow connection before anything plays. v2 plays the first chunk of sentence one about 0.7–1.1 s after asking for it, and downloads the rest while you're already listening.
@@ -47,6 +71,8 @@ Run `uv run python playground/v2_streaming.py` with headphones and try each of t
 | Stay silent | Nothing happens, forever | Phase 9 |
 | Laptop speakers, no headphones | It may hear itself and reply to its own voice | Phase 9 (echo cancellation via WebRTC) |
 
-### Observations
+### Observations (mic session, headphones)
 
-_To fill in after the mic session._
+- **Talking over it: it talked over me.** The reply kept playing to the end. Nothing in v2 links "the user started speaking" to "stop the audio": the mic keeps streaming to STT, but the player has no idea anyone is talking. **Barge-in** needs three things: notice speech starting (VAD), flush the playback buffer and cancel the LLM/TTS still in flight, and trim the chat history to what was actually heard. LiveKit Agents does all three (Phase 9).
+- **Pausing mid-thought: it cut me off.** About 300 ms of silence was enough for Deepgram's `speech_final`, so it answered half a sentence. That's the limit of pure VAD endpointing: it measures *silence*, not *meaning*. Raising `endpointing` would only trade this for a slower reply on every turn. The fix is a **turn detector** that reads the transcript ("…was" means not done) and waits longer when the thought is unfinished (Phase 6).
+- Not tested: backchannels ("mm-hm"), long silence, laptop speakers. The table above records the expected behaviour; Phase 9 covers all three.
