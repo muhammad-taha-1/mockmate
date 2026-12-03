@@ -4,6 +4,11 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
+  // pdf-parse runs pdf.js, which loads its worker from a separate file at
+  // runtime. Bundling pdf-parse breaks that path ("Setting up fake worker
+  // failed: Cannot find module ...pdf.worker.mjs"), so load it from
+  // node_modules as-is instead. Same fix as DocuMind.
+  serverExternalPackages: ["pdf-parse"],
   turbopack: {
     // Both the repo root and web/ have a package-lock.json, so Next warns on
     // every start that it had to guess. Name the repo root explicitly (it's
