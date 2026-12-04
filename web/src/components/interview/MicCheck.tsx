@@ -12,15 +12,15 @@ type Device = { deviceId: string; label: string };
 /** Remembers the chosen mic across visits. Phase 5 publishes from the same device. */
 export const MIC_DEVICE_STORAGE_KEY = "mockmate.micDeviceId";
 
-// The same processing LiveKit applies when it publishes the mic in Phase 5, so
-// what you hear in the check is what the interviewer will get. Echo
-// cancellation stops the interviewer's voice (from your speakers) leaking
-// back into your mic and being transcribed as you.
-const PROCESSING: MediaTrackConstraints = {
+// The same processing InterviewCall asks LiveKit for when it publishes the
+// mic, so the level you see in the check matches what the interviewer gets.
+// Echo cancellation stops the interviewer's voice (from your speakers)
+// leaking back into your mic and being transcribed as you.
+export const MIC_PROCESSING = {
   echoCancellation: true,
   noiseSuppression: true,
   autoGainControl: true,
-};
+} satisfies MediaTrackConstraints;
 
 const ERROR_TEXT: Partial<Record<Status, string>> = {
   denied:
@@ -48,11 +48,11 @@ function statusForError(error: unknown): Status {
 async function openMic(deviceId?: string): Promise<MediaStream> {
   try {
     return await navigator.mediaDevices.getUserMedia({
-      audio: deviceId ? { ...PROCESSING, deviceId: { exact: deviceId } } : PROCESSING,
+      audio: deviceId ? { ...MIC_PROCESSING, deviceId: { exact: deviceId } } : MIC_PROCESSING,
     });
   } catch (error) {
     if (deviceId && error instanceof DOMException && error.name === "OverconstrainedError") {
-      return navigator.mediaDevices.getUserMedia({ audio: PROCESSING });
+      return navigator.mediaDevices.getUserMedia({ audio: MIC_PROCESSING });
     }
     throw error;
   }

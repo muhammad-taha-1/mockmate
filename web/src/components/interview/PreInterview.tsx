@@ -2,6 +2,7 @@
 
 import { ArrowRight, Hand, Headphones, MessageCircle } from "lucide-react";
 import { useCallback, useState } from "react";
+import { InterviewCall } from "@/components/interview/InterviewCall";
 import { MicCheck } from "@/components/interview/MicCheck";
 import { Button } from "@/components/ui/button";
 
@@ -12,15 +13,34 @@ const TIPS = [
 ];
 
 /**
- * The screen before the call: mic check, tips, and the start button. The
- * button unlocks once the mic is live. Connecting to the room is Phase 5.
+ * The room page's interactive part: the mic check and tips, then the call
+ * itself once you click "Start interview". The button unlocks once the mic
+ * is live.
  */
-export function PreInterview() {
+export function PreInterview({ interviewId }: { interviewId: string }) {
   const [micReady, setMicReady] = useState(false);
-  const [clicked, setClicked] = useState(false);
+  const [deviceId, setDeviceId] = useState<string | null>(null);
+  // Bumped by "Try again": a new key remounts InterviewCall, which connects afresh
+  const [callKey, setCallKey] = useState<number | null>(null);
 
   // Stable identity, so MicCheck's effect only re-runs when the mic state changes
-  const onReadyChange = useCallback((ready: boolean) => setMicReady(ready), []);
+  const onReadyChange = useCallback((ready: boolean, id: string | null) => {
+    setMicReady(ready);
+    setDeviceId(id);
+  }, []);
+
+  // Unmounting MicCheck (below) stops its mic stream, so the call opens the
+  // device fresh with LiveKit instead of two streams holding it at once
+  if (callKey !== null) {
+    return (
+      <InterviewCall
+        key={callKey}
+        interviewId={interviewId}
+        deviceId={deviceId}
+        onRetry={() => setCallKey((key) => (key ?? 0) + 1)}
+      />
+    );
+  }
 
   return (
     <div className="grid gap-6">
@@ -37,18 +57,14 @@ export function PreInterview() {
 
       <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm text-muted-foreground" aria-live="polite">
-          {clicked
-            ? "Connecting to the interviewer arrives in the next build step (Phase 5)."
-            : micReady
-              ? "Ready when you are."
-              : "Allow your microphone to continue."}
+          {micReady ? "Ready when you are." : "Allow your microphone to continue."}
         </p>
         <Button
           type="button"
           size="lg"
           className="h-11 gap-2 rounded-xl px-5"
           disabled={!micReady}
-          onClick={() => setClicked(true)}
+          onClick={() => setCallKey(0)}
         >
           Start interview
           <ArrowRight />

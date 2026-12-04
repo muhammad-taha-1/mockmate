@@ -10,3 +10,8 @@ uv run ruff check . && uv run ruff format .     # lint + format
 ```
 
 Copy `.env.example` to `.env` first.
+
+The worker registers with LiveKit as `interviewer` and only joins a room when a
+join token from the web app dispatches it (see `src/mockmate_agent/main.py`).
+`dev` mode doesn't hot-reload in livekit-agents 1.9: restart the worker after
+changing agent code.

@@ -44,7 +44,7 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
 
   return (
     <>
-      <p className="mt-6 text-sm font-medium tracking-wide text-primary uppercase">Before you start</p>
+      <p className="mt-6 text-sm font-medium tracking-wide text-primary uppercase">Interview room</p>
       <h1 className="mt-2 font-heading text-5xl leading-[1.05]">{interviewTitle(interview)}</h1>
       <div className="mt-4 flex flex-wrap gap-2">
         <Badge variant="secondary">{typeLabel(interview.type)}</Badge>
@@ -63,7 +63,7 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
 
       <div className="mt-10">
         {canStart(interview.status) ? (
-          <PreInterview />
+          <PreInterview interviewId={interview.id} />
         ) : (
           <div className="rounded-2xl border bg-card p-6">
             <p className="font-medium">This interview is {STATUS_LABELS[interview.status].toLowerCase()}.</p>

@@ -54,6 +54,39 @@ export function listInterviews(userId: string, take = 50) {
 }
 
 /**
+ * Everything the interviewer agent needs to run one interview, or null.
+ *
+ * The one function here that is *not* scoped by user: the agent has no user
+ * session. Only call it from /api/internal/* routes, which check the shared
+ * secret first. The agent learns the id from its dispatch metadata, which
+ * only our token route writes.
+ */
+export async function getInterviewForAgent(id: string) {
+  const interview = await prisma.interviewSession.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      role: true,
+      level: true,
+      type: true,
+      durationMin: true,
+      jobDescription: true,
+      resumeText: true,
+      questionPlan: true,
+      status: true,
+      roomName: true,
+      user: { select: { name: true } },
+    },
+  });
+  if (!interview) return null;
+
+  const { user, ...rest } = interview;
+  // First name only: it's what an interviewer would call you
+  const candidateName = user.name?.trim().split(/\s+/)[0] || null;
+  return { ...rest, candidateName };
+}
+
+/**
  * One interview, or null if it doesn't exist *or* belongs to someone else.
  * Callers answer both cases with a 404, so a stranger can't even learn that
  * an id exists (a 403 would confirm it).
