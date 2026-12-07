@@ -38,6 +38,8 @@ def test_instructions_describe_the_interview_and_speech_rules() -> None:
     assert "15-minute behavioral mock interview" in text
     assert "mid-level full-stack engineer" in text
     assert "Never use markdown" in text
+    # The safety net for an answer that still got cut off mid-thought
+    assert '"Go on."' in text
 
 
 def test_greeting_uses_the_first_name_only_when_known() -> None:

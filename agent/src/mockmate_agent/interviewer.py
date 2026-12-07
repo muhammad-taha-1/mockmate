@@ -36,7 +36,14 @@ def build_instructions(config: SessionConfig) -> str:
 Your words are converted to speech, so:
 - Speak in short, natural sentences, one or two at a time.
 - Never use markdown, lists, emojis, code or URLs.
-- Ask at most one question at a time."""
+- Ask at most one question at a time.
+
+You hear the candidate through a speech-to-text transcript:
+- If their answer stops mid-sentence (it ends on "and", "so", "because", or \
+trails off), they were probably still thinking. Say something short like \
+"Go on." and let them finish, instead of moving to a new question.
+- Transcripts can misspell names and technical terms. Use the spelling that \
+makes sense in context."""
 
 
 def greeting_instructions(config: SessionConfig) -> str:

@@ -76,3 +76,40 @@ Run `uv run python playground/v2_streaming.py` with headphones and try each of t
 - **Talking over it: it talked over me.** The reply kept playing to the end. Nothing in v2 links "the user started speaking" to "stop the audio": the mic keeps streaming to STT, but the player has no idea anyone is talking. **Barge-in** needs three things: notice speech starting (VAD), flush the playback buffer and cancel the LLM/TTS still in flight, and trim the chat history to what was actually heard. LiveKit Agents does all three (Phase 9).
 - **Pausing mid-thought: it cut me off.** About 300 ms of silence was enough for Deepgram's `speech_final`, so it answered half a sentence. That's the limit of pure VAD endpointing: it measures *silence*, not *meaning*. Raising `endpointing` would only trade this for a slower reply on every turn. The fix is a **turn detector** that reads the transcript ("…was" means not done) and waits longer when the thought is unfinished (Phase 6).
 - Not tested: backchannels ("mm-hm"), long silence, laptop speakers. The table above records the expected behaviour; Phase 9 covers all three.
+
+## Phase 6: the same tests on the LiveKit pipeline
+
+Run on 2026-12-07 through the real app (headless browser, fake mic playing a Deepgram-voiced answer with a 2 s pause in the middle: "So the main reason I picked Postgres for TitanVoice was … [2 s] … that we needed real transactions across the billing tables, and Redis alone couldn't give us that."). Settings live in `src/mockmate_agent/turns.py` and `keyterms.py`.
+
+| | Phase 2 (v2) | Phase 6 |
+|---|---|---|
+| Pause mid-sentence | Cut off after ~300 ms, answered half a thought | **One turn.** The detector rated the pause 0.02–0.05 ("unlikely done", threshold 0.25), so it waited up to 3.5 s; the answer resumed after 2 s |
+| End of a finished answer | ~0.85 s EOU | Rated 0.70–0.87 ("done"); replied after a 0.92–0.95 s wait (0.8 s floor at the time, raised a little by dynamic endpointing after the 2 s pause; the floor is now 1.0 s) |
+| Names and jargon | "Postgrescal", "Next dot js" | "TitanVoice" (a made-up project name from the resume) and "Postgres" transcribed right in 3 of 3 runs, thanks to 34 keyterms (19 from the resume and job post) |
+| What you see | Terminal text | Live captions, your words greyed until final, toggle for realistic mode |
+
+Correction to the Phase 2 note above: LiveKit 1.9's turn detector reads the *audio* (pitch and rhythm), not the transcript. The idea is the same: "…was" with a rising, unfinished tone means not done.
+
+Once in 4 scripted runs, Deepgram dropped the first three words of the answer ("So the main"). The test audio's silence is perfect digital zeros, which a real mic never produces; it hasn't happened with a real mic.
+
+### First real-mic interview on Phase 6 (2026-12-07, 3 min)
+
+- **Thinking pause held:** "About the queue." [pause] "It was Q." The detector rated the pause 0.06, waited, and kept it as one turn.
+- **Late transcripts:** twice the detector correctly judged an answer finished (0.65 and 0.26), but Deepgram's final words ("basically, it was a research agent." / "queue.") arrived 0.04-0.24 s after the turn closed. LiveKit added them before the reply was spoken, so the interviewer heard everything (its replies mention both). Raising `min_delay` to about 1.1 s would remove the split at a cost of 0.3 s on every reply; not worth it while it's invisible in the conversation. Phase 10 should merge consecutive user messages when it saves the transcript.
+- **Choppy voice:** the interviewer's audio stalled about every half second. Cause: Deepgram's raw PCM voice (384 kbit/s) arrived at only 0.3-0.8x real time over this machine's route to Deepgram, while general internet speed was 15-25 Mbit/s and upload to Deepgram was fine. Fix: `src/mockmate_agent/speech.py` asks for Ogg/Opus (32 kbit/s), which arrives at 2-3x real time. Stalls now only happen at a reply's first sentence and between sentences, never mid-sentence; reply start time is unchanged (~2.1 s from "thinking" to the first word).
+- **Jargon:** "BullMQ" came out as "BoolMQ" (it wasn't in the resume, so no keyterm; now in the common backend/full-stack list). "Next.js" came out as "Next. Js" even with the keyterm: Deepgram's formatting splits it. The interviewer's prompt tells it to read such misspellings in context.
+- Still for Phase 9: "resumed false interrupted speech" 3 times (the voice paused for about 2 s on background noise).
+
+### Second real-mic interview (2026-12-07, 8 min, Opus voice)
+
+- **Thinking pauses held 6 times**, including a 51-second answer with three pauses (detector scores 0.01, 0.04, 0.14, all "not done").
+- **Jargon:** "BullMQ" transcribed right once it was a keyterm.
+- **Voice:** stall warnings now come once at the start of a reply and then about one per sentence boundary (4 in a 7-sentence reply), instead of 1-3 every second mid-word.
+- **Late final transcripts split 4 of ~10 turns**: the last few words arrived 0.2-0.7 s after the turn closed. As before, the interviewer's reply still covered them. A `min_delay` of 1.0 s would have caught half of these and 1.2 s nearly all, at that cost on every reply.
+- **Replies are too long**: one ran 43 s (7 sentences). The placeholder prompt allows it; Phase 7's spoken-style prompt has to keep turns short.
+- One "event loop blocked for 137 ms" warning (inside Python's garbage collector); watch for repeats.
+- Still for Phase 9: 3 more false-interruption pauses.
+
+### Voice quality and the final settings
+
+At 32 kbit/s the Opus voice was audibly less clear than the raw audio. It is compressed twice: once by Deepgram, then again by WebRTC for the browser. At 64 kbit/s it sounded clear again with no lag (user check, 2026-12-07). The reply wait floor (`min_delay`) is now 1.0 s.

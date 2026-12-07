@@ -12,6 +12,7 @@ import { ConnectionState, Room, Track, TokenSource, type TokenSourceResponseObje
 import { Mic, MicOff, PhoneOff, RotateCcw, Volume2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { CaptionsToggle, LiveCaptions, useCaptionsPreference } from "@/components/interview/LiveCaptions";
 import { MIC_PROCESSING } from "@/components/interview/MicCheck";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -68,6 +69,7 @@ export function InterviewCall({
   const agent = useAgent(session);
   const [error, setError] = useState<string | null>(null);
   const [ended, setEnded] = useState(false);
+  const captions = useCaptionsPreference();
   // Has the interviewer joined at least once? Set during render (React's
   // "adjust state when a value changes" pattern) rather than in an effect.
   const [wasLive, setWasLive] = useState(false);
@@ -169,10 +171,13 @@ export function InterviewCall({
         {AGENT_STATE_LABELS[agent.state]}
       </p>
 
+      <LiveCaptions room={room} visible={captions.visible} />
+
       <AudioUnlock room={room} />
 
       <div className="mt-6 flex items-center justify-center gap-3">
         <MuteButton room={room} disabled={!session.isConnected} />
+        <CaptionsToggle visible={captions.visible} onToggle={captions.toggle} />
         <Button type="button" variant="destructive" className="h-11 gap-2 rounded-xl px-5" onClick={hangUp}>
           <PhoneOff /> End interview
         </Button>

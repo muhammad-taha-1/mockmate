@@ -15,18 +15,23 @@ How a job reaches this file:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 
-from livekit.agents import AgentServer, AgentSession, JobContext, JobProcess, cli, inference
+import anthropic
+from livekit.agents import AgentServer, AgentSession, CloseEvent, JobContext, JobProcess, cli
 from livekit.agents.worker import ServerEnvOption
 from livekit.plugins import deepgram, silero
 
 from .config import load_env, load_settings
 from .interviewer import Interviewer
+from .keyterms import base_keyterms, extract_keyterms, interview_keyterms
 from .llm import InterviewerLLM
-from .models import JobMetadata
+from .models import JobMetadata, SessionConfig
+from .speech import interviewer_tts
+from .turns import log_turn_decisions, turn_handling
 from .web_client import WebClient
 
 load_env()
@@ -36,6 +41,9 @@ logger = logging.getLogger("mockmate.agent")
 AGENT_NAME = "interviewer"  # must match AGENT_NAME in web/src/lib/livekit.ts
 STT_MODEL = "nova-3"
 TTS_VOICE = "aura-2-neptune-en"  # "professional, patient, polite"
+# Keyterm extraction runs while the greeting plays. If Claude is slow, the
+# interview goes on with the base keyterms rather than waiting.
+KEYTERM_TIMEOUT_S = 10.0
 
 server = AgentServer(
     # A job runs in its own process, and starting one costs ~9 s on Windows
@@ -55,6 +63,8 @@ def prewarm(proc: JobProcess) -> None:
     waits in the room.
     """
     proc.userdata["vad"] = silero.VAD.load()
+    # Each job process configures its own logging, so install the filter here
+    log_turn_decisions()
 
 
 server.setup_fnc = prewarm
@@ -71,25 +81,59 @@ async def interview(ctx: JobContext) -> None:
         config = await web.get_session(meta.session_id)
     logger.info("starting interview: %s %s, %s", config.level, config.role, config.type)
 
+    # Start reading the resume for keyterms now. It runs while the session
+    # starts and the greeting plays, so it adds no wait for the candidate.
+    keyterm_task = asyncio.create_task(_extract_keyterms(config))
+
     session = AgentSession(
         vad=ctx.proc.userdata["vad"],
-        stt=deepgram.STT(model=STT_MODEL),
+        stt=deepgram.STT(
+            model=STT_MODEL,
+            language="en-US",
+            # "Next.js", "$40k", "2019": formatted like written text
+            smart_format=True,
+            punctuate=True,
+            # Keep "um" and "uh" in the transcript. The speech metrics in
+            # Phase 11 count them, and the plugin's default could change.
+            filler_words=True,
+        ),
         llm=InterviewerLLM(),
-        tts=deepgram.TTS(model=TTS_VOICE),
-        # Left to auto-select, both of these try LiveKit Cloud first and get a
-        # 401 against our self-hosted server. Pin the local versions. Phase 6
-        # tunes turn handling properly; this only keeps it off the cloud.
-        turn_handling={
-            # Is the candidate done talking, or just pausing? A small local model
-            # reads the transcript so far and decides.
-            "turn_detection": inference.TurnDetector(version="v1-mini"),
-            # Did the candidate start talking over the interviewer? Plain VAD.
-            "interruption": {"mode": "vad"},
-        },
+        tts=interviewer_tts(TTS_VOICE),
+        turn_handling=turn_handling(),
+        # Known before any API call. The resume's terms are added below.
+        stt_context_options={"keyterms": base_keyterms(config)},
     )
+
+    @session.on("close")
+    def _on_close(event: CloseEvent) -> None:
+        # The candidate hung up, or the session failed. Leave the room now:
+        # staying in the empty room until the server closes it ~20 s later
+        # logs "data channel closed unexpectedly" errors. (Phase 10 saves the
+        # interview here before leaving.)
+        ctx.shutdown(reason=f"session closed: {event.reason.value}")
+
     # Joins the room, subscribes to the candidate's mic and publishes the
     # interviewer's voice track. on_enter (the greeting) runs once it's live.
     await session.start(room=ctx.room, agent=Interviewer(config))
+
+    extracted = await keyterm_task
+    if extracted:
+        keyterms = interview_keyterms(config, extracted)
+        # Deepgram reconnects to apply a new list, and waits until the
+        # candidate stops speaking to do it, so no words are cut off.
+        session.update_options(keyterms=keyterms)
+        logger.info("keyterms: %d total, from the resume/job post: %s", len(keyterms), extracted)
+
+
+async def _extract_keyterms(config: SessionConfig) -> list[str]:
+    """The resume and job post's terms, or [] if anything goes wrong. Never raises:
+    keyterms make transcripts better, but the interview works without them."""
+    try:
+        async with anthropic.AsyncAnthropic(max_retries=1) as client:
+            return await asyncio.wait_for(extract_keyterms(config, client), KEYTERM_TIMEOUT_S)
+    except Exception:
+        logger.warning("keyterm extraction failed, using the base keyterms only", exc_info=True)
+        return []
 
 
 if __name__ == "__main__":
