@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import type { SessionStatus } from "@/generated/prisma/enums";
+import { generateQuestionPlan, type PlanInput } from "@/lib/ai/question-plan";
 import { prisma } from "@/lib/prisma";
 import type { CreateInterviewInput } from "@/lib/schemas";
 
@@ -97,4 +99,43 @@ export function getInterview(userId: string, id: string) {
     omit: { questionPlan: true },
     include: { report: { select: { overallScore: true } } },
   });
+}
+
+// Plans being written right now, by interview id. Kept on globalThis (like the
+// Prisma client) so dev hot reloads and separately bundled routes share one map.
+const globalForPlans = globalThis as unknown as { planning?: Map<string, Promise<void>> };
+const planning = (globalForPlans.planning ??= new Map());
+
+/**
+ * Makes sure the interview has a question plan, writing one if needed.
+ *
+ * A plan is written once, while the interview is CREATED; saving it moves
+ * the interview to READY. The room page asks for it as soon as it opens (so
+ * Claude works while you do the mic check), and the token route asks again
+ * before letting you in. If the second request arrives while the first is
+ * still writing, it waits for the same promise instead of paying for a
+ * second plan.
+ *
+ * The map only dedupes within one server process. The status check in the
+ * update is the real guard: a plan is only ever saved over CREATED, so two
+ * processes racing can't overwrite a plan the agent has already read.
+ */
+export function ensureQuestionPlan(interview: PlanInput & { id: string; status: SessionStatus }): Promise<void> {
+  if (interview.status !== "CREATED") return Promise.resolve();
+
+  let pending = planning.get(interview.id);
+  if (!pending) {
+    pending = (async () => {
+      const started = performance.now();
+      const plan = await generateQuestionPlan(interview);
+      await prisma.interviewSession.updateMany({
+        where: { id: interview.id, status: "CREATED" },
+        data: { questionPlan: plan, status: "READY" },
+      });
+      const seconds = ((performance.now() - started) / 1000).toFixed(1);
+      console.info(`question plan for ${interview.id}: ${plan.questions.length} questions in ${seconds}s`);
+    })().finally(() => planning.delete(interview.id));
+    planning.set(interview.id, pending);
+  }
+  return pending;
 }

@@ -1,7 +1,7 @@
 import { getSession } from "@/lib/auth";
 import { jsonError } from "@/lib/api";
 import { canStart } from "@/lib/interview-options";
-import { getInterview } from "@/lib/interviews";
+import { ensureQuestionPlan, getInterview } from "@/lib/interviews";
 import { createInterviewToken, livekitConfig } from "@/lib/livekit";
 
 /**
@@ -32,6 +32,16 @@ export async function POST(_request: Request, ctx: RouteContext<"/api/interviews
   if (!config) {
     console.error("LIVEKIT_API_KEY, LIVEKIT_API_SECRET or NEXT_PUBLIC_LIVEKIT_URL is not set");
     return jsonError(503, "Interviews are unavailable right now.");
+  }
+
+  // The agent reads the plan as soon as it joins, so it must exist first.
+  // Usually the room page's /plan request already wrote it and this returns
+  // at once; if that request is still running, this waits for the same one.
+  try {
+    await ensureQuestionPlan(interview);
+  } catch (error) {
+    console.error(`question plan for ${id} failed`, error);
+    return jsonError(502, "Couldn't prepare your questions. Try again in a moment.");
   }
 
   const participantToken = await createInterviewToken({

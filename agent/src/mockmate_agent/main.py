@@ -30,6 +30,7 @@ from .interviewer import Interviewer
 from .keyterms import base_keyterms, extract_keyterms, interview_keyterms
 from .llm import InterviewerLLM
 from .models import JobMetadata, SessionConfig
+from .prompts import fallback_plan
 from .speech import interviewer_tts
 from .turns import log_turn_decisions, turn_handling
 from .web_client import WebClient
@@ -81,6 +82,14 @@ async def interview(ctx: JobContext) -> None:
         config = await web.get_session(meta.session_id)
     logger.info("starting interview: %s %s, %s", config.level, config.role, config.type)
 
+    plan = config.question_plan
+    if plan is None:
+        # The token route writes the plan before anyone can join, so this
+        # means something skipped it. Run a generic interview, not none.
+        logger.warning("interview has no question plan, using the generic fallback")
+        plan = fallback_plan(config)
+    logger.info("question plan: %d questions", len(plan.questions))
+
     # Start reading the resume for keyterms now. It runs while the session
     # starts and the greeting plays, so it adds no wait for the candidate.
     keyterm_task = asyncio.create_task(_extract_keyterms(config))
@@ -114,7 +123,7 @@ async def interview(ctx: JobContext) -> None:
 
     # Joins the room, subscribes to the candidate's mic and publishes the
     # interviewer's voice track. on_enter (the greeting) runs once it's live.
-    await session.start(room=ctx.room, agent=Interviewer(config))
+    await session.start(room=ctx.room, agent=Interviewer(config, plan))
 
     extracted = await keyterm_task
     if extracted:

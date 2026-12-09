@@ -6,13 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   userId: null as string | null,
   getInterview: vi.fn(),
+  ensureQuestionPlan: vi.fn(),
   createInterviewToken: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
   getSession: async () => (mocks.userId ? { user: { id: mocks.userId, name: "Ada Lovelace" } } : null),
 }));
-vi.mock("@/lib/interviews", () => ({ getInterview: mocks.getInterview }));
+vi.mock("@/lib/interviews", () => ({
+  getInterview: mocks.getInterview,
+  ensureQuestionPlan: mocks.ensureQuestionPlan,
+}));
 vi.mock("@/lib/livekit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/livekit")>()),
   createInterviewToken: mocks.createInterviewToken,
@@ -30,6 +34,7 @@ beforeEach(() => {
   vi.stubEnv("LIVEKIT_API_SECRET", "secret");
   vi.stubEnv("NEXT_PUBLIC_LIVEKIT_URL", "ws://localhost:7880");
   mocks.createInterviewToken.mockResolvedValue("signed.jwt");
+  mocks.ensureQuestionPlan.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -62,6 +67,23 @@ describe("POST /api/interviews/[id]/token", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.getInterview.mockResolvedValue({ id: "abc", roomName: "interview_abc", status: "CREATED" });
     expect((await call()).status).toBe(503);
+  });
+
+  it("makes sure the question plan exists before the agent is sent in", async () => {
+    const interview = { id: "abc", roomName: "interview_abc", status: "CREATED" };
+    mocks.getInterview.mockResolvedValue(interview);
+    expect((await call()).status).toBe(200);
+    expect(mocks.ensureQuestionPlan).toHaveBeenCalledWith(interview);
+  });
+
+  it("502s without a token when the plan can't be written", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.getInterview.mockResolvedValue({ id: "abc", roomName: "interview_abc", status: "CREATED" });
+    mocks.ensureQuestionPlan.mockRejectedValue(new Error("overloaded"));
+    const response = await call();
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "Couldn't prepare your questions. Try again in a moment." });
+    expect(mocks.createInterviewToken).not.toHaveBeenCalled();
   });
 
   it("returns a token for the interview's own room, uncached", async () => {

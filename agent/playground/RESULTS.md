@@ -113,3 +113,29 @@ Once in 4 scripted runs, Deepgram dropped the first three words of the answer ("
 ### Voice quality and the final settings
 
 At 32 kbit/s the Opus voice was audibly less clear than the raw audio. It is compressed twice: once by Deepgram, then again by WebRTC for the browser. At 64 kbit/s it sounded clear again with no lag (user check, 2026-12-07). The reply wait floor (`min_delay`) is now 1.0 s.
+
+## Phase 7: question plan and spoken-style interviewer
+
+### The question plan (Sonnet 5.5, structured output, effort medium)
+
+- Written in **10-13.5 s** (6 runs). The room page asks for it the moment it opens, so it runs during the mic check; in the end-to-end run the Start button unlocked about 10 s after the page loaded.
+- Tailoring works: with a resume and job post, a 15-minute mid-level backend plan had one question about a resume project by name (the cron-to-BullMQ move), two on the job post's skills (p99 latency, Kafka duplicates), one behavioral, plus intro and closing. A 10-minute junior frontend plan had two beginner questions (React state, CSS centering).
+- About one main question in three still asks two things in one sentence ("What happened, and what did you do?"), even with a bad example in the prompt. Left as is: real interviewers talk like that, and the follow-ups cover the second part.
+
+### The interviewer (`playground/simulate_interview.py`)
+
+A simulated candidate (a second Haiku with a persona) against the real agent in LiveKit's text mode. The fixes it drove, in order:
+
+1. **A third follow-up after the cap.** The rules "probe shallow answers" and "you've used your follow-ups" pulled against each other, and Haiku chose the first. The shallow-answer rule now applies only while follow-ups are left.
+2. **Leaking the rule:** "You mentioned the follow-ups for this question are used up". The cap instruction now gives the action ("say 'Okay, thanks.' and call next_question") without the reason.
+3. **Two questions in one turn**: a follow-up, then next_question in the same reply, so the next question came straight after. Rule added: only a brief acknowledgement before the tool.
+4. **Wrapping up on its own at "question 4 of 4"**, without the tool. The state never reached CLOSING, so it answered "how will I get feedback?" with an invented hiring team and recruiter. The last question now says the tool takes it to the closing, and the persona says the only outcome is the feedback report.
+5. "We're nearly out of time" with no clock: it may not mention time until Phase 8 gives it one.
+
+After the fixes: **6 of 6 runs passed every check** (3 solid candidates, 3 that give vague answers on purpose). Interviewer turns average 14-16 words, the longest 34; the second real interview had a 43-second reply.
+
+Known gap: a "can you repeat that?" counts as a follow-up, because the repeat ends in a question mark. At worst that question gets one follow-up fewer.
+
+### End to end (headless Edge, fake mic, real LiveKit + Deepgram)
+
+The plan was written once even though React's dev mode sent two `/plan` requests (both waited on the same promise), the token route found it already there, and the agent loaded 6 questions. "Yeah, I'm ready" led to next_question, then the intro question as planned; the answer got a follow-up the state counted. No errors in either log.

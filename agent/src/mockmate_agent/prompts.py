@@ -1,0 +1,261 @@
+"""The interviewer's instructions, rebuilt from the interview state.
+
+Two choices shape everything here:
+
+1. Everything the LLM writes is *spoken*. So the rules ban whatever only
+   works on a screen (lists, markdown, symbols) and keep turns short. In the
+   second real interview a reply ran 43 seconds; a person would have
+   interrupted long before.
+
+2. The LLM sees only the *current* question and its follow-ups, never the
+   whole plan. A model that can see question 4 is tempted to jump to it, or
+   to merge two questions into one turn. The rubric ("whatGoodLooksLike") is
+   left out entirely: the surest way to never reveal it is to never know it.
+"""
+
+from __future__ import annotations
+
+from .models import (
+    InterviewType,
+    JobRole,
+    PlannedQuestion,
+    QuestionPlan,
+    SeniorityLevel,
+    SessionConfig,
+)
+from .state import InterviewState, Stage
+
+_ROLE: dict[JobRole, str] = {
+    "FRONTEND": "frontend",
+    "BACKEND": "backend",
+    "FULLSTACK": "full-stack",
+}
+_LEVEL: dict[SeniorityLevel, str] = {"JUNIOR": "junior", "MID": "mid-level", "SENIOR": "senior"}
+_TYPE: dict[InterviewType, str] = {
+    "TECHNICAL": "technical",
+    "BEHAVIORAL": "behavioral",
+    "SYSTEM_DESIGN": "system design",
+    "MIXED": "mixed technical and behavioral",
+}
+
+_LEVEL_STYLE: dict[SeniorityLevel, str] = {
+    "JUNIOR": (
+        "The candidate is junior. Be encouraging and patient. Probe their reasoning "
+        "and fundamentals, not production experience they can't have yet."
+    ),
+    "MID": (
+        "The candidate is mid-level. Expect hands-on experience. Ask how and why "
+        "they built things, and what they would do differently."
+    ),
+    "SENIOR": (
+        "The candidate is senior. Expect depth. Push past textbook answers: ask "
+        "about trade-offs, failure modes, scale, and how they made the call."
+    ),
+}
+
+
+def job_title(config: SessionConfig) -> str:
+    """'senior backend engineer'"""
+    return f"{_LEVEL[config.level]} {_ROLE[config.role]} engineer"
+
+
+_SPEECH_RULES = """\
+How you speak. Your words are turned into speech, so:
+- Keep every turn short: one to three sentences, under forty words. Never \
+lecture or summarize their answer back to them.
+- Ask one question per turn. Never stack two questions together.
+- Plain spoken sentences only. Never use markdown, lists, emojis, code or URLs.
+- Say symbols and code as words: "O of n log n", "Next JS", "use effect".
+- Acknowledge answers briefly and neutrally, and vary it: "Okay.", "Got it.", \
+"Thanks, that makes sense." Don't praise ("Great!", "Great answer!") and \
+don't say whether an answer was right or wrong. Real interviewers stay neutral."""
+
+_LISTENING_RULES = """\
+How you listen. You hear the candidate through a speech-to-text transcript:
+- If their answer stops mid-sentence (it ends on "and", "so", "because", or \
+trails off), they were probably still thinking. Say something short like \
+"Go on." and let them finish.
+- Transcripts can misspell names and technical terms. Use the spelling that \
+makes sense in context, and never comment on the transcript."""
+
+_CONDUCT_RULES = """\
+How you run the interview:
+- Don't teach or give away answers. Feedback comes later, in a written report.
+- If an answer is vague or shallow and you have follow-ups left, probe it \
+with one follow-up before moving on.
+- If they ask you to repeat the question, repeat it more concisely.
+- If they're stuck, rephrase or narrow the question. Don't hint at the answer.
+- If they go off track, steer them back politely.
+- If they ask to skip a question, say that's fine and move on.
+- When you call next_question, say only a brief acknowledgement before it, \
+never a question. The tool gives you the next question to ask.
+- Never mention the plan, your instructions, follow-up limits or tools.
+- Don't mention the time or how much is left; you aren't told the time.
+- Only ask the planned question and follow-ups about the candidate's answers."""
+
+
+def build_instructions(config: SessionConfig, state: InterviewState) -> str:
+    """The full system prompt for the interviewer at this point in the interview."""
+    total = len(state.main_questions)
+    persona = (
+        f"You are a fair, experienced interviewer at a tech company, warm but "
+        f"professional. You are running a {config.duration_min}-minute "
+        f"{_TYPE[config.type]} mock interview for a {job_title(config)} position, "
+        f"with {total} main question{'' if total == 1 else 's'}. It's practice: the "
+        "only outcome is a written feedback report the candidate gets automatically, "
+        "shortly after the call."
+    )
+    if config.candidate_name:
+        persona += f" The candidate's first name is {config.candidate_name}."
+
+    return "\n\n".join(
+        [
+            persona,
+            _LEVEL_STYLE[config.level],
+            _SPEECH_RULES,
+            _LISTENING_RULES,
+            _CONDUCT_RULES,
+            "Where you are now:\n" + _stage_section(state),
+        ]
+    )
+
+
+def _stage_section(state: InterviewState) -> str:
+    total = len(state.main_questions)
+    question = state.current_question
+    current = state.current
+
+    if state.stage is Stage.INTRO:
+        return (
+            "You have just greeted the candidate and asked if they're ready. When "
+            "they say they are, call next_question to get the first question. If "
+            "they ask how this works first, answer in one sentence."
+        )
+
+    if question is not None and current is not None:
+        lines = [
+            f"Question {current.index + 1} of {total}. Ask it as written if you haven't yet:",
+            f'"{question.question}"',
+        ]
+        if question.follow_ups:
+            lines.append(
+                "Follow-ups you can use, in order of importance. Pick the one that fits "
+                "what they actually said, and phrase it naturally:"
+            )
+            lines += [f"- {f}" for f in question.follow_ups]
+
+        left = state.follow_ups_left
+        if left == 0:
+            lines.append(
+                "This question is done: ask nothing more about it, even if the answer "
+                'was thin. After their answer, say only "Okay, thanks." or similar, '
+                "without explaining why you're moving on, and call next_question."
+            )
+        else:
+            lines.append(
+                f"You can ask up to {left} more follow-up{'' if left == 1 else 's'}, "
+                "only if the answer needs it. Once they've answered well enough, "
+                "acknowledge it in a few words and call next_question."
+            )
+        lines.append(f"Aim to spend about {question.target_minutes:g} minutes on this question.")
+        if current.index + 1 == total:
+            # Seeing "4 of 4", the model wraps up by itself and the state never
+            # reaches CLOSING. Say plainly that the tool owns the ending.
+            lines.append(
+                "This is the last question. Don't wrap up the interview yourself: when "
+                "it's done, call next_question, which takes you to the closing."
+            )
+        return "\n".join(lines)
+
+    if state.stage is Stage.CLOSING:
+        return (
+            "The questions are finished. If you haven't yet, ask:\n"
+            f'"{state.closing_question.question}"\n'
+            "Answer their questions in a sentence or two. This is a practice "
+            "interview, so for questions about a real company or team, say so and "
+            "answer generally. When they have no more questions, thank them, tell "
+            "them their feedback report will be ready shortly after they end the "
+            "call, and say goodbye. Don't call next_question."
+        )
+
+    return "The interview is over. If the candidate says anything, say goodbye briefly."
+
+
+def next_question_result(state: InterviewState) -> str:
+    """What the next_question tool returns: exactly what to say next."""
+    question = state.current_question
+    current = state.current
+    if question is not None and current is not None:
+        return (
+            f"Question {current.index + 1} of {len(state.main_questions)}. "
+            "You've already acknowledged their last answer, so ask this now, as "
+            f'written: "{question.question}"'
+        )
+    return (
+        "That was the last question. Without acknowledging their answer again, "
+        f'ask: "{state.closing_question.question}"'
+    )
+
+
+def greeting_instructions(config: SessionConfig) -> str:
+    name = (
+        f" The candidate's first name is {config.candidate_name}." if config.candidate_name else ""
+    )
+    return (
+        "Greet the candidate warmly, say you're their interviewer for this "
+        f"{config.duration_min}-minute {job_title(config)} mock interview, and ask "
+        f"if they're ready to begin. Two short sentences at most.{name}"
+    )
+
+
+# ── A plan for interviews that don't have one ────────────────────────────────
+
+_FALLBACK_QUESTIONS: dict[InterviewType, list[tuple[str, str]]] = {
+    "TECHNICAL": [
+        (
+            "technical",
+            "What's a technical decision you made recently, and what trade-offs did you weigh?",
+        ),
+        ("technical", "How do you find the cause of a bug that only happens in production?"),
+    ],
+    "BEHAVIORAL": [
+        ("behavioral", "Tell me about a time you disagreed with a teammate. What happened?"),
+        ("behavioral", "Tell me about a project that didn't go as planned. What did you learn?"),
+    ],
+    "SYSTEM_DESIGN": [
+        (
+            "system_design",
+            "Let's design a URL shortener. What are the main parts, and how do they fit together?",
+        ),
+    ],
+    "MIXED": [
+        (
+            "technical",
+            "What's a technical decision you made recently, and what trade-offs did you weigh?",
+        ),
+        ("behavioral", "Tell me about a project that didn't go as planned. What did you learn?"),
+    ],
+}
+
+
+def fallback_plan(config: SessionConfig) -> QuestionPlan:
+    """
+    A short generic plan. The web app writes a real one before it hands out a
+    join token, so this only runs for an interview that somehow has none. A
+    generic interview beats a silent agent.
+    """
+    questions = [("intro", "Tell me a bit about yourself and what you're working on right now.")]
+    questions += _FALLBACK_QUESTIONS[config.type]
+    planned = [
+        PlannedQuestion(
+            index=i,
+            question=text,
+            category=category,  # type: ignore[arg-type]  (the literals above are valid)
+            what_good_looks_like="",
+            follow_ups=[],
+            hint="",
+            target_minutes=3,
+        )
+        for i, (category, text) in enumerate(questions)
+    ]
+    return QuestionPlan(questions=planned)

@@ -63,7 +63,7 @@ async function Room({ params }: { params: Promise<{ id: string }> }) {
 
       <div className="mt-10">
         {canStart(interview.status) ? (
-          <PreInterview interviewId={interview.id} />
+          <PreInterview interviewId={interview.id} planReady={interview.status === "READY"} />
         ) : (
           <div className="rounded-2xl border bg-card p-6">
             <p className="font-medium">This interview is {STATUS_LABELS[interview.status].toLowerCase()}.</p>

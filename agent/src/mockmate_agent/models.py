@@ -10,7 +10,7 @@ map between the two with an alias generator.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -36,6 +36,27 @@ class JobMetadata(CamelModel):
     session_id: str = Field(min_length=1)
 
 
+QuestionCategory = Literal["intro", "technical", "behavioral", "system_design", "resume", "closing"]
+
+
+class PlannedQuestion(CamelModel):
+    """One question of the plan. Mirrors plannedQuestionSchema in web/src/lib/ai/question-plan.ts"""
+
+    index: int
+    question: str = Field(min_length=1)  # spoken as written
+    category: QuestionCategory
+    what_good_looks_like: str  # for the grader; the interviewer never sees it
+    follow_ups: list[str]
+    hint: str
+    target_minutes: float
+
+
+class QuestionPlan(CamelModel):
+    """Written by Claude before the interview, when the room page opens"""
+
+    questions: list[PlannedQuestion] = Field(min_length=1)
+
+
 class SessionConfig(CamelModel):
     """One interview's settings, from GET /api/internal/sessions/[id]"""
 
@@ -46,8 +67,8 @@ class SessionConfig(CamelModel):
     duration_min: int = Field(gt=0)
     job_description: str | None = None
     resume_text: str | None = None
-    # Its shape is designed in Phase 7; until then it's always null
-    question_plan: Any | None = None
+    # Null only for interviews that never reached the token route
+    question_plan: QuestionPlan | None = None
     status: SessionStatus
     room_name: str
     candidate_name: str | None = None
