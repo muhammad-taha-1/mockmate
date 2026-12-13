@@ -96,6 +96,21 @@ def test_counts_follow_ups_from_the_interviewer_lines(clock: Clock) -> None:
     assert state.follow_ups_left == MAX_FOLLOW_UPS
 
 
+def test_repeating_the_question_on_request_is_not_a_follow_up(clock: Clock) -> None:
+    state = InterviewState(plan("intro", "technical"), clock=clock)
+    state.advance()
+    state.record_interviewer_line("Tell me about yourself?")
+
+    state.record_candidate_turn("Sorry, could you repeat that last part?")
+    assert state.record_interviewer_line("Sure. Tell me about yourself?") is False
+    assert state.follow_ups_left == MAX_FOLLOW_UPS
+
+    # Only the one line after the request is free
+    state.record_candidate_turn("I build APIs in Node.")
+    assert state.record_interviewer_line("Why Node?") is True
+    assert state.follow_ups_left == MAX_FOLLOW_UPS - 1
+
+
 def test_a_plan_without_a_closing_question_gets_the_default(clock: Clock) -> None:
     state = InterviewState(plan("intro", "technical"), clock=clock)
     assert state.closing_question == DEFAULT_CLOSING

@@ -19,6 +19,7 @@ Moves:
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -29,6 +30,12 @@ from .models import PlannedQuestion, QuestionPlan
 # The spec allows 0-2 follow-ups per question. The plan offers up to three
 # so the interviewer can pick the ones that fit the answer it heard.
 MAX_FOLLOW_UPS = 2
+
+# "Could you repeat that?", "Say that again?", "Sorry, come again?"
+_REPEAT_REQUEST = re.compile(
+    r"\brepeat\b|say (that|it) again|come again|didn't (catch|hear)|\bpardon\b",
+    re.IGNORECASE,
+)
 
 
 class Stage(StrEnum):
@@ -50,6 +57,9 @@ class QuestionProgress:
     questions_asked: int = 0
     candidate_turns: int = 0
     hint_given: bool = False  # set by Phase 8's give_hint tool
+    # The candidate asked to hear the question again, so the interviewer's
+    # next question is that question repeated, not a follow-up
+    repeat_requested: bool = False
 
     @property
     def follow_ups_asked(self) -> int:
@@ -153,6 +163,9 @@ class InterviewState:
         current = self.current
         if current is None or "?" not in text:
             return False
+        if current.repeat_requested:
+            current.repeat_requested = False
+            return False
         current.questions_asked += 1
         if current.follow_ups_asked > 0 and self.stage is Stage.QUESTION:
             self.stage = Stage.FOLLOW_UP
@@ -160,10 +173,11 @@ class InterviewState:
         # Reaching the cap changes the instructions too: "move on after this answer"
         return current.follow_ups_asked == MAX_FOLLOW_UPS
 
-    def record_candidate_turn(self) -> None:
+    def record_candidate_turn(self, text: str = "") -> None:
         current = self.current
         if current is not None:
             current.candidate_turns += 1
+            current.repeat_requested = bool(_REPEAT_REQUEST.search(text))
 
     def end(self) -> None:
         now = self.clock()

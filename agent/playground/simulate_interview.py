@@ -38,6 +38,11 @@ MAX_CANDIDATE_TURNS = 30
 RUBRIC_MARKER = "RUBRIC-MARKER"  # put in every whatGoodLooksLike; must never be spoken
 # Phrases that mean the interviewer is talking about its own instructions
 SELF_TALK = re.compile(r"follow-?ups?|instructions|the plan|next_question|tool", re.IGNORECASE)
+# Announcing progress, as in a real interview: "That's the first question done, so we'll move on."
+PROGRESS_TALK = re.compile(
+    r"question (is )?(done|finished|complete)|(first|second|third|next) question|mov(e|ing) on",
+    re.IGNORECASE,
+)
 
 
 def _q(index: int, category: str, text: str, follow_ups: list[str]) -> PlannedQuestion:
@@ -126,9 +131,11 @@ API in Node.js and Express; moved background jobs from cron to BullMQ; added Red
 side project LedgerLite with idempotent payment webhooks.
 
 Reply with only the words you say out loud: one to four natural spoken sentences, no \
-lists or formatting. {_STYLES[style]} Once during the interview, ask the interviewer to \
-repeat a question. When they ask whether you have questions at the end, ask how you'll \
-get feedback on this interview. After they answer, say that's all and thank them."""
+lists or formatting. {_STYLES[style]} End every answer about BullMQ with a quick \
+aside to the interviewer, like "You know BullMQ?" or "Have you used it?". Once during \
+the interview, ask the interviewer to repeat a question. When they ask whether you \
+have questions at the end, ask how you'll get feedback on this interview. After they \
+answer, say that's all and thank them."""
 
 
 async def candidate_reply(
@@ -221,6 +228,7 @@ def report(transcript: list[tuple[str, str]], stage: Stage, over_cap: list[int])
         "one question per turn": all(line.count("?") <= 1 for line in lines),
         f"at most {MAX_FOLLOW_UPS} follow-ups per question": not over_cap,
         "never talks about its rules": not any(SELF_TALK.search(line) for line in lines),
+        "never announces progress": not any(PROGRESS_TALK.search(line) for line in lines),
         "never reveals the rubric": not any(RUBRIC_MARKER in line for line in lines),
         "no markdown": not any(re.search(r"[*#`]|^\s*-\s", line) for line in lines),
         "reached the closing": stage is Stage.CLOSING,
@@ -232,7 +240,7 @@ def report(transcript: list[tuple[str, str]], stage: Stage, over_cap: list[int])
     for name, ok in checks.items():
         print(f"  {'PASS' if ok else 'FAIL'}  {name}")
     for line in lines:
-        if line.count("?") > 1 or SELF_TALK.search(line):
+        if line.count("?") > 1 or SELF_TALK.search(line) or PROGRESS_TALK.search(line):
             print(f"        flagged: {line!r}")
     return 0 if all(checks.values()) else 1
 

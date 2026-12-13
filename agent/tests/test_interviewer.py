@@ -123,7 +123,9 @@ def test_instructions_say_to_move_on_once_the_follow_ups_are_used() -> None:
     state.advance()
     for line in ("Tell me about yourself?", "Why?", "And then?"):
         state.record_interviewer_line(line)
-    assert "This question is done" in build_instructions(config(), state)
+    text = build_instructions(config(), state)
+    assert "Don't ask anything more about this question" in text
+    assert "Follow-ups you can use" not in text
 
 
 def test_closing_instructions_and_tool_results() -> None:
@@ -133,9 +135,17 @@ def test_closing_instructions_and_tool_results() -> None:
         'ask this now, as written: "Tell me about yourself."'
     )
 
-    for _ in range(3):
-        state.record_candidate_turn()
-        state.advance()
+    # The acknowledgement before moving on is picked in code, and changes
+    # from one question to the next
+    assert 'say "Okay, thanks." and call next_question' in build_instructions(config(), state)
+    state.record_candidate_turn()
+    state.advance()
+    assert 'say "Got it." and call next_question' in build_instructions(config(), state)
+
+    state.record_candidate_turn()
+    state.advance()
+    state.record_candidate_turn()
+    state.advance()  # past the last of the three, to the closing
     assert "Any questions for me?" in next_question_result(state)
     text = build_instructions(config(), state)
     assert "The questions are finished" in text

@@ -126,7 +126,9 @@ async def interview(ctx: JobContext) -> None:
     await session.start(room=ctx.room, agent=Interviewer(config, plan))
 
     extracted = await keyterm_task
-    if extracted:
+    if not extracted:
+        logger.info("keyterms: base list only (no resume or job post terms)")
+    else:
         keyterms = interview_keyterms(config, extracted)
         # Deepgram reconnects to apply a new list, and waits until the
         # candidate stops speaking to do it, so no words are cut off.

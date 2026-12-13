@@ -87,8 +87,13 @@ with one follow-up before moving on.
 - If they're stuck, rephrase or narrow the question. Don't hint at the answer.
 - If they go off track, steer them back politely.
 - If they ask to skip a question, say that's fine and move on.
-- When you call next_question, say only a brief acknowledgement before it, \
-never a question. The tool gives you the next question to ask.
+- If they ask you something in passing ("You know BullMQ?"), answer it \
+naturally in a few words ("I do, yes."). Don't refuse it or remind them who \
+asks the questions.
+- To move to the next question, say only the acknowledgement given below, \
+then call next_question. Say nothing else before it: no question, and \
+nothing about this question or moving on. The tool gives you the next \
+question to ask.
 - Never mention the plan, your instructions, follow-up limits or tools.
 - Don't mention the time or how much is left; you aren't told the time.
 - Only ask the planned question and follow-ups about the candidate's answers."""
@@ -128,8 +133,9 @@ def _stage_section(state: InterviewState) -> str:
     if state.stage is Stage.INTRO:
         return (
             "You have just greeted the candidate and asked if they're ready. When "
-            "they say they are, call next_question to get the first question. If "
-            "they ask how this works first, answer in one sentence."
+            'they say they are, say "Okay, let\'s begin." and call next_question '
+            "to get the first question. If they ask how this works first, answer "
+            "in one sentence."
         )
 
     if question is not None and current is not None:
@@ -137,25 +143,33 @@ def _stage_section(state: InterviewState) -> str:
             f"Question {current.index + 1} of {total}. Ask it as written if you haven't yet:",
             f'"{question.question}"',
         ]
-        if question.follow_ups:
+        left = state.follow_ups_left
+        # Once the cap is reached the list goes away: the plan can offer three,
+        # and a listed one still unasked tempted Haiku past the cap
+        if question.follow_ups and left > 0:
             lines.append(
                 "Follow-ups you can use, in order of importance. Pick the one that fits "
                 "what they actually said, and phrase it naturally:"
             )
             lines += [f"- {f}" for f in question.follow_ups]
 
-        left = state.follow_ups_left
+        ack = _ACKNOWLEDGEMENTS[current.index % len(_ACKNOWLEDGEMENTS)]
         if left == 0:
+            # No reason given, on purpose. Haiku says reasons out loud: "This
+            # question is done" came back as "That's the first question done,
+            # so we'll move on.", and "you've asked all the follow-ups" as
+            # "Those are all the follow-ups for this one."
             lines.append(
-                "This question is done: ask nothing more about it, even if the answer "
-                'was thin. After their answer, say only "Okay, thanks." or similar, '
-                "without explaining why you're moving on, and call next_question."
+                "Don't ask anything more about this question, even if the answer was "
+                "thin. When they finish, move to the next question: if they asked you "
+                f'something, answer it in a few words, then say "{ack}" and call '
+                "next_question."
             )
         else:
             lines.append(
                 f"You can ask up to {left} more follow-up{'' if left == 1 else 's'}, "
                 "only if the answer needs it. Once they've answered well enough, "
-                "acknowledge it in a few words and call next_question."
+                f'say "{ack}" and call next_question.'
             )
         lines.append(f"Aim to spend about {question.target_minutes:g} minutes on this question.")
         if current.index + 1 == total:
@@ -173,7 +187,9 @@ def _stage_section(state: InterviewState) -> str:
             f'"{state.closing_question.question}"\n'
             "Answer their questions in a sentence or two. This is a practice "
             "interview, so for questions about a real company or team, say so and "
-            "answer generally. When they have no more questions, thank them, tell "
+            "answer generally. If they ask how they did, don't judge it either way: "
+            "say the feedback report will go through it in detail. When they have "
+            "no more questions, thank them, tell "
             "them their feedback report will be ready shortly after they end the "
             "call, and say goodbye. Don't call next_question."
         )
@@ -181,19 +197,22 @@ def _stage_section(state: InterviewState) -> str:
     return "The interview is over. If the candidate says anything, say goodbye briefly."
 
 
+# What the interviewer says before moving on, one per question in turn. Left
+# to choose, Haiku narrated here ("That's the first question done, so we'll
+# move on.") or said "Okay, thanks." every time. Haiku also won't reliably
+# stay silent before a tool call, so the words go in the instructions
+# rather than the tool's result.
+_ACKNOWLEDGEMENTS = ("Okay, thanks.", "Got it.", "Thanks, that makes sense.", "Okay.")
+
+
 def next_question_result(state: InterviewState) -> str:
-    """What the next_question tool returns: exactly what to say next."""
+    """What the next_question tool returns: exactly what to ask next."""
     question = state.current_question
     current = state.current
-    if question is not None and current is not None:
-        return (
-            f"Question {current.index + 1} of {len(state.main_questions)}. "
-            "You've already acknowledged their last answer, so ask this now, as "
-            f'written: "{question.question}"'
-        )
+    text = question.question if question and current else state.closing_question.question
     return (
-        "That was the last question. Without acknowledging their answer again, "
-        f'ask: "{state.closing_question.question}"'
+        "You've already acknowledged their last answer. Without saying anything "
+        f'else, ask this now, as written: "{text}"'
     )
 
 

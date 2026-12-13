@@ -82,6 +82,7 @@ ROLE_KEYTERMS: dict[JobRole, list[str]] = {
         "sharding",
     ],
     "FULLSTACK": [
+        "MERN",  # came out as "main, learn" in a real interview
         "React",
         "Next.js",
         "Node.js",

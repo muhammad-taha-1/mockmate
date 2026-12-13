@@ -23,12 +23,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
 
-from livekit.agents import Agent, ConversationItemAddedEvent, function_tool, llm
+from livekit.agents import Agent, ConversationItemAddedEvent, ModelSettings, function_tool, llm
+from livekit.agents.types import FlushSentinel
 
 from .models import QuestionPlan, SessionConfig
+from .narration import drop_narration
 from .prompts import build_instructions, greeting_instructions, next_question_result
-from .state import InterviewState
+from .state import InterviewState, Stage
 
 logger = logging.getLogger("mockmate.interviewer")
 
@@ -49,14 +52,28 @@ class Interviewer(Agent):
     async def on_exit(self) -> None:
         self.session.off("conversation_item_added", self._on_item_added)
 
+    async def llm_node(
+        self,
+        chat_ctx: llm.ChatContext,
+        tools: list[llm.Tool],
+        model_settings: ModelSettings,
+    ) -> AsyncIterator[llm.ChatChunk | str | FlushSentinel]:
+        """The default LLM step, minus sentences that narrate progress (narration.py).
+        Only while questions are asked: in the closing, wrapping up is the point."""
+        stream = Agent.default.llm_node(self, chat_ctx, tools, model_settings)
+        if self.state.stage not in (Stage.CLOSING, Stage.ENDED):
+            stream = drop_narration(stream)
+        async for chunk in stream:
+            yield chunk
+
     @function_tool
     async def next_question(self) -> str:
         """Move on to the next question of the interview.
 
         Call this once the candidate has answered the current question (and any
         follow-ups you chose to ask), when they ask to skip it, or in the intro
-        when they say they're ready. Say a brief acknowledgement first, never a
-        question. Returns exactly what to ask next.
+        when they say they're ready. Say only the acknowledgement your
+        instructions give before calling it. Returns exactly what to ask next.
         """
         refusal = self.state.why_not_advance()
         if refusal is not None:
@@ -73,7 +90,7 @@ class Interviewer(Agent):
         if not isinstance(item, llm.ChatMessage):
             return
         if item.role == "user":
-            self.state.record_candidate_turn()
+            self.state.record_candidate_turn(item.text_content or "")
             return
         if item.role != "assistant":
             return
