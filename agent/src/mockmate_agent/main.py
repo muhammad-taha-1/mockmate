@@ -29,7 +29,7 @@ from .config import load_env, load_settings
 from .interviewer import Interviewer
 from .keyterms import base_keyterms, extract_keyterms, interview_keyterms
 from .llm import InterviewerLLM
-from .models import JobMetadata, SessionConfig
+from .models import InterviewerNote, JobMetadata, SessionConfig
 from .prompts import fallback_plan
 from .speech import interviewer_tts
 from .turns import log_turn_decisions, turn_handling
@@ -78,8 +78,14 @@ async def interview(ctx: JobContext) -> None:
     meta = JobMetadata.model_validate(json.loads(ctx.job.metadata or "{}"))
     ctx.log_context_fields = {"session_id": meta.session_id}
 
-    async with WebClient.from_settings(load_settings()) as web:
+    # One client for the whole interview: it fetches the settings now and
+    # sends the interviewer's notes later. Closed when the job shuts down.
+    web = WebClient.from_settings(load_settings())
+    try:
         config = await web.get_session(meta.session_id)
+    except BaseException:
+        await web.aclose()
+        raise
     logger.info("starting interview: %s %s, %s", config.level, config.role, config.type)
 
     plan = config.question_plan
@@ -121,9 +127,21 @@ async def interview(ctx: JobContext) -> None:
         # interview here before leaving.)
         ctx.shutdown(reason=f"session closed: {event.reason.value}")
 
+    async def send_note(note: InterviewerNote) -> None:
+        await web.save_note(config.id, note)
+
+    interviewer = Interviewer(config, plan, send_note=send_note)
+
+    async def _flush_and_close() -> None:
+        # Notes taken in the last seconds may still be on their way
+        await interviewer.drain()
+        await web.aclose()
+
+    ctx.add_shutdown_callback(_flush_and_close)
+
     # Joins the room, subscribes to the candidate's mic and publishes the
     # interviewer's voice track. on_enter (the greeting) runs once it's live.
-    await session.start(room=ctx.room, agent=Interviewer(config, plan))
+    await session.start(room=ctx.room, agent=interviewer)
 
     extracted = await keyterm_task
     if not extracted:

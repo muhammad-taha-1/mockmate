@@ -159,10 +159,18 @@ model InterviewerNote {
   session       InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   questionIndex Int
   note          String           @db.Text
+  /// The interviewer's read of the answer; null for a note that only records a hint
+  signal        NoteSignal?
   hintGiven     Boolean          @default(false)
   createdAt     DateTime         @default(now())
 
   @@index([sessionId])
+}
+
+enum NoteSignal {
+  STRONG
+  MIXED
+  WEAK
 }
 
 /// The graded feedback report (Phase 11)

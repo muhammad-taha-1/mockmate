@@ -14,7 +14,9 @@ Moves:
   - record_interviewer_line(): each finished interviewer turn. A second question
                               asked within the same planned question is a follow-up.
   - record_candidate_turn():  each finished candidate turn.
-  - end():                    Phase 8's end_interview and Phase 10's session end.
+  - mark_time_short():        the clock at 80%: the current question becomes the last.
+  - mark_time_up():           the clock at 100%: straight to CLOSING.
+  - end():                    the end_interview tool, and Phase 10's session end.
 """
 
 from __future__ import annotations
@@ -30,12 +32,22 @@ from .models import PlannedQuestion, QuestionPlan
 # The spec allows 0-2 follow-ups per question. The plan offers up to three
 # so the interviewer can pick the ones that fit the answer it heard.
 MAX_FOLLOW_UPS = 2
+# MAX_FOLLOW_UPS is what the instructions ask for, and Haiku sometimes goes
+# past it. This one is enforced in code (follow_up_limit.py).
+HARD_FOLLOW_UP_LIMIT = 3
+
+# The spec: at 80% of the duration, finish the current question and close
+TIME_SHORT_AT = 0.8
 
 # "Could you repeat that?", "Say that again?", "Sorry, come again?"
 _REPEAT_REQUEST = re.compile(
     r"\brepeat\b|say (that|it) again|come again|didn't (catch|hear)|\bpardon\b",
     re.IGNORECASE,
 )
+
+
+def asks_to_repeat(text: str) -> bool:
+    return _REPEAT_REQUEST.search(text) is not None
 
 
 class Stage(StrEnum):
@@ -73,12 +85,19 @@ class QuestionProgress:
 class InterviewState:
     plan: QuestionPlan
     clock: Callable[[], float] = time.monotonic  # tests pass a fake clock
+    duration_min: float = 15
     stage: Stage = Stage.INTRO
     started_at: float = field(init=False)
     # One entry per question reached so far; the last is the current one
     progress: list[QuestionProgress] = field(default_factory=list)
     closing_question: PlannedQuestion = field(init=False)
     main_questions: list[PlannedQuestion] = field(init=False)
+    # Set by the interview clock (interviewer.py) at TIME_SHORT_AT and 100%
+    time_short: bool = False
+    time_up: bool = False
+    # "completed", "user_ended" or "timeout", once the interview has ended.
+    # Phase 10 saves it as the session's endReason.
+    end_reason: str | None = None
 
     def __post_init__(self) -> None:
         self.started_at = self.clock()
@@ -108,8 +127,33 @@ class InterviewState:
         current = self.current
         return max(MAX_FOLLOW_UPS - current.follow_ups_asked, 0) if current else 0
 
+    @property
+    def at_hard_limit(self) -> bool:
+        """No further question may be asked about the current one"""
+        current = self.current
+        return current is not None and current.follow_ups_asked >= HARD_FOLLOW_UP_LIMIT
+
     def minutes_elapsed(self) -> float:
         return (self.clock() - self.started_at) / 60
+
+    def minutes_left(self) -> float:
+        return max(self.duration_min - self.minutes_elapsed(), 0)
+
+    def time_status(self) -> str:
+        """What get_time_status tells the interviewer: totals, then this question."""
+        status = (
+            f"{self.minutes_elapsed():.1f} of {self.duration_min:g} minutes used, "
+            f"{self.minutes_left():.1f} left."
+        )
+        current, question = self.current, self.current_question
+        if current is not None and question is not None:
+            spent = current.seconds(self.clock()) / 60
+            verdict = "over" if spent > question.target_minutes else "within"
+            status += (
+                f" This question: {spent:.1f} minutes so far, {verdict} its target of "
+                f"{question.target_minutes:g}."
+            )
+        return status
 
     def why_not_advance(self) -> str | None:
         """Why next_question shouldn't move on yet, or None if it may.
@@ -133,7 +177,7 @@ class InterviewState:
     # ── Moves ────────────────────────────────────────────────────────────────
 
     def advance(self) -> Stage:
-        """The next planned question, or CLOSING after the last one."""
+        """The next planned question, or CLOSING after the last one, or once time is short."""
         if self.stage in (Stage.CLOSING, Stage.ENDED):
             return self.stage
 
@@ -142,7 +186,9 @@ class InterviewState:
             self.progress[-1].ended_at = now
 
         next_index = len(self.progress)
-        if next_index < len(self.main_questions):
+        # With time short, the question being answered is the last one:
+        # better a proper closing than a new question that gets cut off
+        if next_index < len(self.main_questions) and not (self.time_short and self.progress):
             self.progress.append(QuestionProgress(index=next_index, started_at=now))
             self.stage = Stage.QUESTION
         else:
@@ -177,12 +223,52 @@ class InterviewState:
         current = self.current
         if current is not None:
             current.candidate_turns += 1
-            current.repeat_requested = bool(_REPEAT_REQUEST.search(text))
+            current.repeat_requested = asks_to_repeat(text)
 
-    def end(self) -> None:
+    def take_hint(self) -> str | None:
+        """The current question's planned hint, once per question; None after that."""
+        current, question = self.current, self.current_question
+        if current is None or question is None or current.hint_given or not question.hint:
+            return None
+        current.hint_given = True
+        return question.hint
+
+    def mark_time_short(self) -> bool:
+        """The clock reached TIME_SHORT_AT. True if the instructions need rebuilding."""
+        if self.time_short or self.stage in (Stage.CLOSING, Stage.ENDED):
+            return False
+        self.time_short = True
+        return True
+
+    def mark_time_up(self) -> bool:
+        """
+        The clock reached the full duration: straight to the closing. True if
+        the stage changed. Nothing is cut off: the candidate finishes what
+        they're saying, and the interviewer's next reply is the closing.
+        """
+        if self.stage in (Stage.CLOSING, Stage.ENDED):
+            return False
+        self.time_up = self.time_short = True
+        if self.progress and self.progress[-1].ended_at is None:
+            self.progress[-1].ended_at = self.clock()
+        self.stage = Stage.CLOSING
+        return True
+
+    def end(self, reason: str | None = None) -> None:
+        """
+        The interview is over. Without a reason, it's worked out from where
+        it ended: after the closing it was completed (or ran out of time),
+        anywhere earlier the candidate stopped it.
+        """
         now = self.clock()
         if self.progress and self.progress[-1].ended_at is None:
             self.progress[-1].ended_at = now
+        if reason is None:
+            if self.stage is Stage.CLOSING:
+                reason = "timeout" if self.time_up else "completed"
+            else:
+                reason = "user_ended"
+        self.end_reason = self.end_reason or reason
         self.stage = Stage.ENDED
 
     def describe(self) -> str:

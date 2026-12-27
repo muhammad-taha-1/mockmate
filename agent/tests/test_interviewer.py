@@ -7,11 +7,13 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from mockmate_agent.interviewer import said_goodbye
 from mockmate_agent.llm import INTERVIEWER_MODEL, InterviewerLLM
 from mockmate_agent.models import JobMetadata, PlannedQuestion, QuestionPlan, SessionConfig
 from mockmate_agent.prompts import (
     build_instructions,
     fallback_plan,
+    give_hint_result,
     greeting_instructions,
     job_title,
     next_question_result,
@@ -150,6 +152,33 @@ def test_closing_instructions_and_tool_results() -> None:
     text = build_instructions(config(), state)
     assert "The questions are finished" in text
     assert "Don't call next_question" in text
+    assert "call end_interview" in text
+    assert "Time is up" not in text
+
+
+def test_time_short_and_time_up_change_the_instructions() -> None:
+    state = InterviewState(PLAN)
+    state.advance()
+    state.mark_time_short()
+    text = build_instructions(config(), state)
+    assert "Time is nearly up" in text
+    assert "Follow-ups you can use" not in text  # no more follow-ups
+    assert "Aim to spend" not in text
+
+    state.mark_time_up()
+    text = build_instructions(config(), state)
+    assert "Time is up, so keep the closing short" in text
+    assert "Any questions for me?" in text
+
+
+def test_give_hint_result() -> None:
+    state = InterviewState(PLAN)
+    assert "no question" in give_hint_result(state.take_hint(), state)
+    state.advance()
+    first = give_hint_result(state.take_hint(), state)
+    assert '"SECRET HINT"' in first  # only the tool's result ever carries the hint
+    assert "SECRET" not in build_instructions(config(), state)
+    assert "already given the hint" in give_hint_result(state.take_hint(), state)
 
 
 def test_level_changes_the_depth() -> None:
@@ -169,6 +198,15 @@ def test_greeting_uses_the_first_name_only_when_known() -> None:
     assert "Ada" in greeting_instructions(config(candidate_name="Ada"))
     assert "first name" not in greeting_instructions(config())
     assert "15-minute" in greeting_instructions(config())
+
+
+def test_said_goodbye_spots_a_wrap_up_but_not_an_acknowledgement() -> None:
+    # The line from a real interview that was followed by a second goodbye
+    assert said_goodbye("Thanks for your time today, Ada. The feedback report will follow shortly.")
+    assert said_goodbye("Goodbye, Ada.")
+    assert said_goodbye("Thanks, Ada. Good luck with the rest of your preparation.")
+    assert not said_goodbye("")
+    assert not said_goodbye("Okay, thanks.")
 
 
 def test_job_title() -> None:

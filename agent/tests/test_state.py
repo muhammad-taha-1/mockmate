@@ -131,6 +131,70 @@ def test_end_stops_the_clock_on_the_current_question(clock: Clock) -> None:
     assert state.progress[0].seconds(clock()) == 30
 
 
+def test_end_works_out_the_reason_from_where_it_ended(clock: Clock) -> None:
+    early = InterviewState(plan("intro", "technical"), clock=clock)
+    early.advance()
+    early.end()
+    assert early.end_reason == "user_ended"
+
+    done = InterviewState(plan("intro"), clock=clock)
+    done.advance()
+    done.record_candidate_turn()
+    done.advance()
+    done.end()
+    assert done.end_reason == "completed"
+
+    late = InterviewState(plan("intro", "technical"), clock=clock)
+    late.advance()
+    late.mark_time_up()
+    late.end()
+    assert late.end_reason == "timeout"
+
+
+def test_one_hint_per_question(clock: Clock) -> None:
+    state = InterviewState(plan("intro", "technical"), clock=clock)
+    assert state.take_hint() is None  # no question yet
+    state.advance()
+    assert state.take_hint() == "a hint"
+    assert state.take_hint() is None
+    assert state.current is not None and state.current.hint_given
+
+    state.record_candidate_turn()
+    state.advance()
+    assert state.take_hint() == "a hint"  # a new question, a new hint
+
+
+def test_time_short_makes_the_current_question_the_last(clock: Clock) -> None:
+    state = InterviewState(plan("intro", "technical", "behavioral"), clock=clock)
+    state.advance()
+    assert state.mark_time_short() is True
+    assert state.mark_time_short() is False  # only once
+    state.record_candidate_turn()
+    # Two questions left in the plan, but the next stop is the closing
+    assert state.advance() is Stage.CLOSING
+
+
+def test_time_up_goes_straight_to_the_closing(clock: Clock) -> None:
+    state = InterviewState(plan("intro", "technical"), clock=clock)
+    state.advance()
+    clock.now += 60
+    assert state.mark_time_up() is True
+    assert state.stage is Stage.CLOSING and state.time_up and state.time_short
+    assert state.progress[0].ended_at == clock.now
+    assert state.mark_time_up() is False  # already closing
+
+
+def test_time_status(clock: Clock) -> None:
+    state = InterviewState(plan("intro", "technical"), clock=clock, duration_min=15)
+    clock.now += 60
+    state.advance()
+    clock.now += 240  # 4 minutes on a question with a 3-minute target
+    assert state.time_status() == (
+        "5.0 of 15 minutes used, 10.0 left. "
+        "This question: 4.0 minutes so far, over its target of 3."
+    )
+
+
 def test_describe(clock: Clock) -> None:
     state = InterviewState(plan("intro", "technical"), clock=clock)
     assert state.describe() == "intro"

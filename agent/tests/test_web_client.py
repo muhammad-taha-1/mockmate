@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 from pydantic import ValidationError
 
+from mockmate_agent.models import InterviewerNote
 from mockmate_agent.web_client import INTERNAL_SECRET_HEADER, WebApiError, WebClient
 
 SESSION = {
@@ -102,6 +105,33 @@ async def test_http_errors_are_not_retried(status: int) -> None:
             await web.get_session("abc")
     assert raised.value.status_code == status
     assert calls == 1
+
+
+async def test_save_note_posts_camel_case_json_and_retries_network_errors() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if len(seen) == 1:
+            raise httpx.ConnectError("connection refused", request=request)
+        return httpx.Response(201, json={"saved": True})
+
+    note = InterviewerNote(
+        id="note_0123abcd", question_index=2, note="Vague on retries", signal="WEAK"
+    )
+    async with client(handler) as web:
+        await web.save_note("abc", note)
+
+    assert len(seen) == 2  # the retry sends the same note id, so it can't be saved twice
+    assert seen[1].method == "POST"
+    assert seen[1].url.path == "/api/internal/sessions/abc/notes"
+    assert json.loads(seen[1].content) == {
+        "id": "note_0123abcd",
+        "questionIndex": 2,
+        "note": "Vague on retries",
+        "signal": "WEAK",
+        "hintGiven": False,
+    }
 
 
 async def test_unexpected_data_fails_loudly() -> None:

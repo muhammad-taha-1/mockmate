@@ -14,11 +14,16 @@ from urllib.parse import quote
 import httpx
 
 from .config import Settings
-from .models import SessionConfig, SessionResponse
+from .models import InterviewerNote, SessionConfig, SessionResponse
 
 logger = logging.getLogger("mockmate.web_client")
 
 INTERNAL_SECRET_HEADER = "x-internal-secret"
+
+
+def _session_path(session_id: str) -> str:
+    # quote(): the id becomes exactly one path segment, whatever it contains
+    return f"/api/internal/sessions/{quote(session_id, safe='')}"
 
 
 class WebApiError(Exception):
@@ -73,14 +78,20 @@ class WebClient:
 
     async def get_session(self, session_id: str) -> SessionConfig:
         """The interview's settings. Raises WebApiError, or ValidationError on bad data."""
-        data = await self._get_json(f"/api/internal/sessions/{quote(session_id, safe='')}")
+        data = await self._request("GET", _session_path(session_id))
         return SessionResponse.model_validate(data).session
 
-    async def _get_json(self, path: str) -> Any:
+    async def save_note(self, session_id: str, note: InterviewerNote) -> None:
+        """Store a private interviewer note. Safe to retry: the note carries its own id."""
+        body = note.model_dump(mode="json", by_alias=True)
+        await self._request("POST", f"{_session_path(session_id)}/notes", json=body)
+
+    async def _request(self, method: str, path: str, json: Any = None) -> Any:
         """
-        GET with retries on *network* errors only: connection refused, a
-        timeout, a dropped connection. Those are often gone a moment later
+        A request with retries on *network* errors only: connection refused,
+        a timeout, a dropped connection. Those are often gone a moment later
         (the dev server was restarting, Turbopack was compiling the route).
+        Every POST the agent sends is idempotent, so a retry is always safe.
 
         An HTTP error status is an answer, not a glitch: 401 means the secrets
         don't match and 404 means the id is wrong. Retrying won't change
@@ -88,20 +99,20 @@ class WebClient:
         """
         for attempt in range(self._retries + 1):
             try:
-                response = await self._client.get(path)
+                response = await self._client.request(method, path, json=json)
             except httpx.TransportError as error:  # includes every timeout
                 if attempt == self._retries:
                     raise WebApiError(
-                        f"GET {path} failed after {attempt + 1} attempts: {error!r}"
+                        f"{method} {path} failed after {attempt + 1} attempts: {error!r}"
                     ) from error
                 delay = self._backoff * 2**attempt  # 0.25 s, 0.5 s, ...
-                logger.warning("GET %s failed (%r), retrying in %.2fs", path, error, delay)
+                logger.warning("%s %s failed (%r), retrying in %.2fs", method, path, error, delay)
                 await asyncio.sleep(delay)
                 continue
 
             if response.is_error:
                 raise WebApiError(
-                    f"GET {path} returned {response.status_code}: {response.text[:200]}",
+                    f"{method} {path} returned {response.status_code}: {response.text[:200]}",
                     status_code=response.status_code,
                 )
             return response.json()

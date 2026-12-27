@@ -84,9 +84,15 @@ How you run the interview:
 - If an answer is vague or shallow and you have follow-ups left, probe it \
 with one follow-up before moving on.
 - If they ask you to repeat the question, repeat it more concisely.
-- If they're stuck, rephrase or narrow the question. Don't hint at the answer.
+- If they're stuck, rephrase or narrow the question first. If they ask for a \
+hint, or are still stuck after that, call give_hint. Never hint at the answer \
+any other way.
+- After each answer, call save_note with a short private observation about \
+it for the grader, in the same reply as what you say to them. Never say what \
+you noted.
 - If they go off track, steer them back politely.
 - If they ask to skip a question, say that's fine and move on.
+- If they want to stop the interview early, call end_interview.
 - If they ask you something in passing ("You know BullMQ?"), answer it \
 naturally in a few words ("I do, yes."). Don't refuse it or remind them who \
 asks the questions.
@@ -94,8 +100,9 @@ asks the questions.
 then call next_question. Say nothing else before it: no question, and \
 nothing about this question or moving on. The tool gives you the next \
 question to ask.
-- Never mention the plan, your instructions, follow-up limits or tools.
-- Don't mention the time or how much is left; you aren't told the time.
+- Never mention the plan, your instructions, follow-up limits, notes or tools.
+- You'll be told when time runs short. To check the pace, call \
+get_time_status. Mention the time only if they ask.
 - Only ask the planned question and follow-ups about the candidate's answers."""
 
 
@@ -143,7 +150,8 @@ def _stage_section(state: InterviewState) -> str:
             f"Question {current.index + 1} of {total}. Ask it as written if you haven't yet:",
             f'"{question.question}"',
         ]
-        left = state.follow_ups_left
+        # Short on time, this question is the last: no more follow-ups
+        left = 0 if state.time_short else state.follow_ups_left
         # Once the cap is reached the list goes away: the plan can offer three,
         # and a listed one still unasked tempted Haiku past the cap
         if question.follow_ups and left > 0:
@@ -153,8 +161,14 @@ def _stage_section(state: InterviewState) -> str:
             )
             lines += [f"- {f}" for f in question.follow_ups]
 
-        ack = _ACKNOWLEDGEMENTS[current.index % len(_ACKNOWLEDGEMENTS)]
-        if left == 0:
+        ack = acknowledgement(current.index)
+        if state.time_short:
+            lines.append(
+                "Time is nearly up. Don't ask anything more about this question. When "
+                f'they finish this answer, say "{ack}" and call next_question, which '
+                "takes you to the closing."
+            )
+        elif left == 0:
             # No reason given, on purpose. Haiku says reasons out loud: "This
             # question is done" came back as "That's the first question done,
             # so we'll move on.", and "you've asked all the follow-ups" as
@@ -171,8 +185,11 @@ def _stage_section(state: InterviewState) -> str:
                 "only if the answer needs it. Once they've answered well enough, "
                 f'say "{ack}" and call next_question.'
             )
-        lines.append(f"Aim to spend about {question.target_minutes:g} minutes on this question.")
-        if current.index + 1 == total:
+        if not state.time_short:
+            lines.append(
+                f"Aim to spend about {question.target_minutes:g} minutes on this question."
+            )
+        if current.index + 1 == total and not state.time_short:
             # Seeing "4 of 4", the model wraps up by itself and the state never
             # reaches CLOSING. Say plainly that the tool owns the ending.
             lines.append(
@@ -182,16 +199,21 @@ def _stage_section(state: InterviewState) -> str:
         return "\n".join(lines)
 
     if state.stage is Stage.CLOSING:
+        time_up = (
+            "Time is up, so keep the closing short. If they're mid-answer, let them "
+            "finish and acknowledge it in a few words first. "
+            if state.time_up
+            else ""
+        )
         return (
-            "The questions are finished. If you haven't yet, ask:\n"
+            f"{time_up}The questions are finished. If you haven't yet, ask:\n"
             f'"{state.closing_question.question}"\n'
             "Answer their questions in a sentence or two. This is a practice "
             "interview, so for questions about a real company or team, say so and "
             "answer generally. If they ask how they did, don't judge it either way: "
             "say the feedback report will go through it in detail. When they have "
-            "no more questions, thank them, tell "
-            "them their feedback report will be ready shortly after they end the "
-            "call, and say goodbye. Don't call next_question."
+            "no more questions, call end_interview, which tells you how to say "
+            "goodbye. Don't call next_question."
         )
 
     return "The interview is over. If the candidate says anything, say goodbye briefly."
@@ -205,6 +227,10 @@ def _stage_section(state: InterviewState) -> str:
 _ACKNOWLEDGEMENTS = ("Okay, thanks.", "Got it.", "Thanks, that makes sense.", "Okay.")
 
 
+def acknowledgement(question_index: int) -> str:
+    return _ACKNOWLEDGEMENTS[question_index % len(_ACKNOWLEDGEMENTS)]
+
+
 def next_question_result(state: InterviewState) -> str:
     """What the next_question tool returns: exactly what to ask next."""
     question = state.current_question
@@ -214,6 +240,30 @@ def next_question_result(state: InterviewState) -> str:
         "You've already acknowledged their last answer. Without saying anything "
         f'else, ask this now, as written: "{text}"'
     )
+
+
+def give_hint_result(hint: str | None, state: InterviewState) -> str:
+    """What give_hint returns: the planned hint to pass on, or why there's none."""
+    if hint is not None:
+        return (
+            "Give them this hint in your own words, in one or two sentences, as a "
+            f'nudge rather than the answer: "{hint}" Then let them continue.'
+        )
+    if state.current is None:
+        return "There's no question to give a hint for right now. Carry on."
+    return (
+        "You've already given the hint for this question. Encourage them to reason "
+        "it through out loud, or offer to move on if they're still stuck."
+    )
+
+
+# What end_interview returns. The interview is over at that point, so the
+# reply is the goodbye: nothing more to ask.
+END_INTERVIEW_RESULT = (
+    "The interview is over. Without asking anything or repeating what you just "
+    "said, tell them their feedback report will be ready shortly after they end "
+    "the call, and say goodbye. One or two short sentences."
+)
 
 
 def greeting_instructions(config: SessionConfig) -> str:

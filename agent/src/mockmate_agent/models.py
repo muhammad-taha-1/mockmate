@@ -76,3 +76,18 @@ class SessionConfig(CamelModel):
 
 class SessionResponse(CamelModel):
     session: SessionConfig
+
+
+# Mirrors the NoteSignal enum in web/prisma/schema.prisma
+NoteSignal = Literal["STRONG", "MIXED", "WEAK"]
+
+
+class InterviewerNote(CamelModel):
+    """A private note for the grader. The body of POST /api/internal/sessions/[id]/notes"""
+
+    # Made up by the agent, so a retried POST can't save the note twice
+    id: str = Field(pattern=r"^[\w-]{8,64}$")
+    question_index: int = Field(ge=0)
+    note: str = Field(min_length=1)
+    signal: NoteSignal | None = None
+    hint_given: bool = False

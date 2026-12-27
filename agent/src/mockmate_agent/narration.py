@@ -31,6 +31,7 @@ NARRATION = re.compile(
     r"|\b(next|last|first|this|that) question\b"
     r"|\bfollow-?ups?\b"
     r"|\bthat covers\b"
+    r"|\b(this|that|next) (section|part)\b"
     # Said just before the closing question, which opens with the same words
     r"|\ball (the|my) questions\b"
     r"|\bwrap(ping)? (up|this)\b"

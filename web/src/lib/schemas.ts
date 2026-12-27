@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { InterviewType, JobRole, SeniorityLevel } from "@/generated/prisma/enums";
+import { InterviewType, JobRole, NoteSignal, SeniorityLevel } from "@/generated/prisma/enums";
 import { DURATIONS, JOB_DESCRIPTION_MAX_CHARS, RESUME_MAX_CHARS } from "@/lib/interview-options";
 
 /** Optional free text: trimmed, length-capped, and "" (or whitespace) becomes undefined */
@@ -33,3 +33,20 @@ export const createInterviewSchema = z.object({
 export type CreateInterviewBody = z.input<typeof createInterviewSchema>;
 /** What the route gets after parsing */
 export type CreateInterviewInput = z.output<typeof createInterviewSchema>;
+
+/**
+ * The body of POST /api/internal/sessions/[id]/notes, a private note the
+ * interviewer took mid-interview (its save_note and give_hint tools).
+ *
+ * The agent makes up the note's `id`. It retries a POST that failed on the
+ * network, and with the id the same note can't be saved twice.
+ */
+export const interviewerNoteSchema = z.object({
+  id: z.string().regex(/^[\w-]{8,64}$/, { error: "The note id must be 8-64 letters, digits, - or _." }),
+  questionIndex: z.int().min(0).max(50),
+  note: z.string().trim().min(1).max(2000),
+  signal: z.enum(NoteSignal).nullable().default(null),
+  hintGiven: z.boolean().default(false),
+});
+
+export type InterviewerNoteInput = z.output<typeof interviewerNoteSchema>;

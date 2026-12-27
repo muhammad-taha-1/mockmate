@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SessionStatus } from "@/generated/prisma/enums";
 import { generateQuestionPlan, type PlanInput } from "@/lib/ai/question-plan";
 import { prisma } from "@/lib/prisma";
-import type { CreateInterviewInput } from "@/lib/schemas";
+import type { CreateInterviewInput, InterviewerNoteInput } from "@/lib/schemas";
 
 // The data access layer for interviews. Every function takes the signed-in
 // user's id and scopes its query by it, so "can this user see this row?" is
@@ -86,6 +86,21 @@ export async function getInterviewForAgent(id: string) {
   // First name only: it's what an interviewer would call you
   const candidateName = user.name?.trim().split(/\s+/)[0] || null;
   return { ...rest, candidateName };
+}
+
+/**
+ * Save one of the interviewer's private notes. Returns false if the
+ * interview doesn't exist. Agent-only, like getInterviewForAgent.
+ *
+ * skipDuplicates makes a retried POST harmless: a note whose id is already
+ * stored is left as it is.
+ */
+export async function saveInterviewerNote(sessionId: string, input: InterviewerNoteInput): Promise<boolean> {
+  const exists = await prisma.interviewSession.findUnique({ where: { id: sessionId }, select: { id: true } });
+  if (!exists) return false;
+
+  await prisma.interviewerNote.createMany({ data: [{ ...input, sessionId }], skipDuplicates: true });
+  return true;
 }
 
 /**

@@ -22,6 +22,7 @@ NARRATION = [
     "I'll leave it there for this question.",
     "Those are all the follow-ups for this one, so let's move on.",
     "That's all the questions I have for today.",
+    "That completes this section of the interview.",
 ]
 
 KEEP = [
